@@ -1,0 +1,12 @@
+{
+  "name": "ميزان | MIZAN",
+  "short_name": "ميزان",
+  "description": "أساس عربي لإدارة الشؤون المالية الشخصية.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f7f6",
+  "theme_color": "#167a70"
+}

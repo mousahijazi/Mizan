@@ -1,0 +1,10 @@
+import SectionPlaceholder from "@/components/common/section-placeholder";
+
+export default function SettingsPage() {
+  return (
+    <SectionPlaceholder
+      title="الإعدادات"
+      description="مساحة مخصصة لتفضيلات التطبيق والخصوصية."
+    />
+  );
+}

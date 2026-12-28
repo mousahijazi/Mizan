@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --background: #f5f7f6;
+  --surface: #ffffff;
+  --foreground: #172321;
+  --muted: #64716e;
+  --border: #e3e9e6;
+  --brand: #167a70;
+  --brand-strong: #105f58;
+  --brand-soft: #e5f3f0;
+  --font-arabic: "Noto Sans Arabic", "Noto Naskh Arabic", "Segoe UI", Tahoma,
+    Arial, sans-serif;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #111a18;
+  --surface: #192320;
+  --foreground: #edf3f0;
+  --muted: #a4b2ad;
+  --border: #2b3935;
+  --brand: #65c6b8;
+  --brand-strong: #91ddcf;
+  --brand-soft: #203d37;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #111a18;
+    --surface: #192320;
+    --foreground: #edf3f0;
+    --muted: #a4b2ad;
+    --border: #2b3935;
+    --brand: #65c6b8;
+    --brand-strong: #91ddcf;
+    --brand-soft: #203d37;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-soft: var(--brand-soft);
+  --font-sans: var(--font-arabic);
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    min-height: 100%;
+  }
+
+  body {
+    min-height: 100vh;
+    margin: 0;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-arabic);
+  }
+
+  a {
+    color: inherit;
+  }
+
+  ::selection {
+    background: var(--brand-soft);
+    color: var(--brand-strong);
+  }
+}

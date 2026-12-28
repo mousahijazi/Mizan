@@ -7,7 +7,7 @@ export default function AccountsPage() {
       <PageHeading
         eyebrow="مساحتك المالية"
         title="الحسابات"
-        description="أنشئ حساباتك النقدية والبنكية، وراجع أرصدتها الافتتاحية وحالتها."
+        description="أنشئ حساباتك النقدية والبنكية، وسجّل عملياتك، وراجع الأرصدة الحالية المشتقة من سجلّك."
       />
       <AccountsWorkspace />
     </>

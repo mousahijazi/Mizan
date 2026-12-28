@@ -54,6 +54,11 @@ test("formats positive, negative, and maximum safe amounts exactly", () => {
   assert.equal(formatAgorotForInput(-5000), "-50.00");
 });
 
+test("formats aggregate BigInt agorot exactly", () => {
+  assert.equal(formatIlsAmount(10050n, "en-US"), "₪100.50");
+  assert.equal(formatIlsAmount(-5000n, "en-US"), "-₪50.00");
+});
+
 test("rejects unsafe values when formatting", () => {
   assert.throws(() => formatIlsAmount(1.5), RangeError);
   assert.throws(() => formatAgorotForInput(Number.MAX_SAFE_INTEGER + 1), RangeError);

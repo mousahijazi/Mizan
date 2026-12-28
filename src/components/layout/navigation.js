@@ -7,6 +7,7 @@ const items = [
   { href: "/", label: "الرئيسية", icon: "home" },
   { href: "/accounts", label: "الحسابات", icon: "wallet" },
   { href: "/transactions", label: "المعاملات", icon: "activity" },
+  { href: "/parties", label: "الأطراف", icon: "people" },
   { href: "/bills", label: "الفواتير", icon: "receipt" },
   { href: "/reports", label: "التقارير", icon: "chart" },
   { href: "/settings", label: "الإعدادات", icon: "settings" },
@@ -31,6 +32,13 @@ const iconPaths = {
       <path d="M3 12h4l3-8 4 16 3-8h4" />
     </>
   ),
+  people: (
+    <>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+    </>
+  ),
   receipt: (
     <>
       <path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z" />
@@ -52,7 +60,9 @@ const iconPaths = {
 };
 
 function NavigationLink({ item, pathname, placement }) {
-  const active = pathname === item.href;
+  const active =
+    pathname === item.href ||
+    (item.href !== "/" && pathname.startsWith(`${item.href}/`));
   const placementClasses = {
     desktop: "gap-3 px-3 py-3 text-sm",
     tablet: "min-h-11 shrink-0 gap-2 whitespace-nowrap px-3 py-2 text-sm",
@@ -132,7 +142,7 @@ export default function Navigation({ placement }) {
       aria-label="التنقل على الأجهزة الصغيرة"
       className="fixed inset-x-0 bottom-0 z-50 border-t border-border bg-surface/95 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] shadow-[0_-8px_24px_rgba(16,24,40,0.06)] backdrop-blur-md md:hidden"
     >
-      <div className="mx-auto grid max-w-xl grid-cols-6 gap-1">
+      <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
         {items.map((item) => (
           <NavigationLink
             key={item.href}

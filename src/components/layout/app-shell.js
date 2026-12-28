@@ -48,7 +48,7 @@ export default function AppShell({ children }) {
           <div className="hidden border-b border-border bg-surface px-4 md:block md:px-6 lg:hidden">
             <Navigation placement="tablet" />
           </div>
-          <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-28 pt-7 sm:px-6 sm:pt-9 md:pb-10 lg:px-10 lg:py-10">
+          <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-36 pt-7 sm:px-6 sm:pt-9 md:pb-10 lg:px-10 lg:py-10">
             {children}
           </main>
         </div>

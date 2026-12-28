@@ -1,0 +1,467 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
+import { IDBFactory } from "fake-indexeddb";
+import {
+  archiveExternalParty,
+  createExternalParty,
+  createPaymentMethod,
+  getExternalParty,
+  removePaymentMethod,
+  restoreExternalParty,
+  restorePaymentMethod,
+  updateExternalParty,
+  updatePaymentMethod,
+} from "../src/services/external-parties-service.js";
+import {
+  archiveAccount,
+  listAccounts,
+  createAccount,
+  deleteAccount,
+  updateAccount,
+} from "../src/services/accounts-service.js";
+import { listAccountsWithCurrentBalances } from "../src/services/financial-summary-service.js";
+import {
+  createTransaction,
+  deleteTransaction,
+  getPartyFinancialHistory,
+  getTransaction,
+  listTransactions,
+  TRANSACTION_TYPES,
+  updateTransaction,
+  validateTransactionInput,
+} from "../src/services/transactions-service.js";
+import { closeDatabase } from "../src/db/database.js";
+
+beforeEach(() => {
+  closeDatabase();
+  globalThis.window = { indexedDB: new IDBFactory() };
+});
+
+afterEach(() => {
+  closeDatabase();
+  delete globalThis.window;
+});
+
+async function createFixture() {
+  const wallet = await createAccount({
+    name: "محفظتي",
+    type: "cash",
+    openingBalanceMinor: 15000,
+  });
+  const bank = await createAccount({
+    name: "حساب البنك",
+    type: "bank",
+    openingBalanceMinor: 50000,
+  });
+  const party = await createExternalParty({
+    name: "أحمد",
+    notes: "متجر الحي",
+  });
+  const method = await createPaymentMethod(party.id, {
+    label: "محفظة الهاتف",
+    type: "mobile_wallet",
+    identifier: "0591234567",
+  });
+  return { wallet, bank, party, method };
+}
+
+function operation(overrides = {}) {
+  return {
+    type: TRANSACTION_TYPES.expense,
+    amountMinor: 1000,
+    accountId: "wallet-id",
+    date: "2026-05-10",
+    description: "",
+    ...overrides,
+  };
+}
+
+test("creates free income and expense entries without requiring a party", async () => {
+  const { wallet } = await createFixture();
+  await createTransaction(
+    operation({
+      type: TRANSACTION_TYPES.income,
+      amountMinor: 2000,
+      accountId: wallet.id,
+    }),
+  );
+  await createTransaction(
+    operation({ amountMinor: 500, accountId: wallet.id }),
+  );
+
+  const summary = await listAccountsWithCurrentBalances();
+  assert.equal(
+    summary.accounts.find((account) => account.id === wallet.id)
+      .currentBalanceMinor,
+    16500,
+  );
+  assert.equal(summary.totalBalanceMinor, 66500n);
+  assert.equal((await listTransactions()).length, 2);
+});
+
+test("party and payment-method records do not change personal account balances", async () => {
+  await createFixture();
+  const summary = await listAccountsWithCurrentBalances();
+
+  assert.equal(summary.totalBalanceMinor, 65000n);
+  assert.equal(summary.accounts.reduce(
+    (total, account) => total + account.currentBalanceMinor,
+    0,
+  ), 65000);
+});
+
+test("creates an associated operation with an optional party-owned payment method and snapshots its label", async () => {
+  const { wallet, party, method } = await createFixture();
+  const transaction = await createTransaction(
+    operation({
+      accountId: wallet.id,
+      externalPartyId: party.id,
+      externalPaymentMethodId: method.id,
+    }),
+  );
+
+  assert.equal(transaction.externalPartyId, party.id);
+  assert.equal(transaction.externalPartyNameSnapshot, "أحمد");
+  assert.deepEqual(transaction.externalPaymentMethodSnapshot, {
+    id: method.id,
+    label: "محفظة الهاتف",
+    type: "mobile_wallet",
+    maskedIdentifier: "•••• 4567",
+  });
+});
+
+test("rejects invalid amounts, dates, party references, and mismatched methods", async () => {
+  const { wallet, party, method } = await createFixture();
+  assert.throws(
+    () => validateTransactionInput(operation({ amountMinor: -1 })),
+    { code: "INVALID_TRANSACTION" },
+  );
+  assert.throws(
+    () => validateTransactionInput(operation({ date: "2026-02-30" })),
+    { code: "INVALID_TRANSACTION" },
+  );
+
+  await assert.rejects(
+    createTransaction(
+      operation({
+        accountId: wallet.id,
+        externalPartyId: "missing-party",
+      }),
+    ),
+    { code: "PARTY_NOT_FOUND" },
+  );
+  await assert.rejects(
+    createTransaction(
+      operation({
+        accountId: wallet.id,
+        externalPartyId: party.id,
+        externalPaymentMethodId: "missing-method",
+      }),
+    ),
+    { code: "PAYMENT_METHOD_NOT_FOUND" },
+  );
+  const anotherParty = await createExternalParty({ name: "جهة أخرى" });
+  await assert.rejects(
+    createTransaction(
+      operation({
+        accountId: wallet.id,
+        externalPartyId: anotherParty.id,
+        externalPaymentMethodId: method.id,
+      }),
+    ),
+    { code: "PAYMENT_METHOD_PARTY_MISMATCH" },
+  );
+});
+
+test("records an internal transfer once and keeps total personal money unchanged", async () => {
+  const { wallet, bank } = await createFixture();
+  const transfer = await createTransaction(
+    operation({
+      type: TRANSACTION_TYPES.transfer,
+      amountMinor: 5000,
+      accountId: wallet.id,
+      destinationAccountId: bank.id,
+    }),
+  );
+  const summary = await listAccountsWithCurrentBalances();
+
+  assert.equal(transfer.type, "transfer");
+  assert.equal(transfer.destinationAccountId, bank.id);
+  assert.equal(summary.accounts.find((account) => account.id === wallet.id).currentBalanceMinor, 10000);
+  assert.equal(summary.accounts.find((account) => account.id === bank.id).currentBalanceMinor, 55000);
+  assert.equal(summary.totalBalanceMinor, 65000n);
+  assert.equal((await listTransactions()).length, 1);
+  assert.throws(
+    () =>
+      validateTransactionInput(
+        operation({
+          type: TRANSACTION_TYPES.transfer,
+          destinationAccountId: "wallet-id",
+          accountId: "wallet-id",
+        }),
+      ),
+    { code: "INVALID_TRANSACTION" },
+  );
+});
+
+test("account opening balances and deletion are protected by both sides of transfers", async () => {
+  const { wallet, bank } = await createFixture();
+  await createTransaction(
+    operation({
+      type: TRANSACTION_TYPES.transfer,
+      accountId: wallet.id,
+      destinationAccountId: bank.id,
+      amountMinor: 1000,
+    }),
+  );
+
+  await assert.rejects(deleteAccount(bank.id), {
+    code: "ACCOUNT_HAS_TRANSACTIONS",
+  });
+  await assert.rejects(
+    updateAccount(bank.id, {
+      name: bank.name,
+      type: bank.type,
+      openingBalanceMinor: 60000,
+    }),
+    { code: "ACCOUNT_HAS_TRANSACTIONS" },
+  );
+  await archiveAccount(wallet.id);
+  assert.equal((await listAccountsWithCurrentBalances()).totalBalanceMinor, 65000n);
+});
+
+test("rejects archived accounts and external associations on transfers", async () => {
+  const { wallet, bank } = await createFixture();
+  const { archiveAccount } = await import("../src/services/accounts-service.js");
+  await archiveAccount(bank.id);
+
+  await assert.rejects(
+    createTransaction(
+      operation({
+        type: TRANSACTION_TYPES.transfer,
+        accountId: wallet.id,
+        destinationAccountId: bank.id,
+      }),
+    ),
+    { code: "ACCOUNT_ARCHIVED" },
+  );
+  assert.throws(
+    () =>
+      validateTransactionInput(
+        operation({
+          type: TRANSACTION_TYPES.transfer,
+          destinationAccountId: "bank-id",
+          externalPartyId: "party-id",
+        }),
+      ),
+    { code: "INVALID_TRANSACTION" },
+  );
+});
+
+test("edits and deletes income and expense records with balances derived from current history", async () => {
+  const { wallet } = await createFixture();
+  const income = await createTransaction(
+    operation({
+      type: TRANSACTION_TYPES.income,
+      amountMinor: 2500,
+      accountId: wallet.id,
+    }),
+  );
+  const expense = await createTransaction(
+    operation({ amountMinor: 1000, accountId: wallet.id }),
+  );
+
+  await updateTransaction(
+    income.id,
+    operation({
+      type: TRANSACTION_TYPES.income,
+      amountMinor: 3500,
+      accountId: wallet.id,
+      description: "تحديث",
+    }),
+  );
+  assert.equal(
+    (await listAccountsWithCurrentBalances()).accounts.find(
+      (account) => account.id === wallet.id,
+    ).currentBalanceMinor,
+    17500,
+  );
+
+  await deleteTransaction(expense.id);
+  assert.equal(
+    (await listAccountsWithCurrentBalances()).accounts.find(
+      (account) => account.id === wallet.id,
+    ).currentBalanceMinor,
+    18500,
+  );
+  await deleteTransaction(income.id);
+  assert.equal(
+    (await listAccountsWithCurrentBalances()).accounts.find(
+      (account) => account.id === wallet.id,
+    ).currentBalanceMinor,
+    15000,
+  );
+});
+
+test("edits and deletes a transfer as one record, changing both derived account balances", async () => {
+  const { wallet, bank } = await createFixture();
+  const transfer = await createTransaction(
+    operation({
+      type: TRANSACTION_TYPES.transfer,
+      amountMinor: 5000,
+      accountId: wallet.id,
+      destinationAccountId: bank.id,
+    }),
+  );
+
+  await updateTransaction(
+    transfer.id,
+    operation({
+      type: TRANSACTION_TYPES.transfer,
+      amountMinor: 2500,
+      accountId: bank.id,
+      destinationAccountId: wallet.id,
+    }),
+  );
+  let summary = await listAccountsWithCurrentBalances();
+  assert.equal(summary.accounts.find((account) => account.id === wallet.id).currentBalanceMinor, 17500);
+  assert.equal(summary.accounts.find((account) => account.id === bank.id).currentBalanceMinor, 47500);
+  assert.equal(summary.totalBalanceMinor, 65000n);
+
+  await deleteTransaction(transfer.id);
+  summary = await listAccountsWithCurrentBalances();
+  assert.equal(summary.accounts.find((account) => account.id === wallet.id).currentBalanceMinor, 15000);
+  assert.equal(summary.accounts.find((account) => account.id === bank.id).currentBalanceMinor, 50000);
+});
+
+test("protects the party history and payment method reference after removal", async () => {
+  const { wallet, party, method } = await createFixture();
+  const transaction = await createTransaction(
+    operation({
+      accountId: wallet.id,
+      externalPartyId: party.id,
+      externalPaymentMethodId: method.id,
+    }),
+  );
+  await updatePaymentMethod(method.id, {
+    label: "محفظة محدّثة",
+    type: "mobile_wallet",
+    identifier: "0590000000",
+  });
+  const editedTransaction = await updateTransaction(
+    transaction.id,
+    operation({
+      accountId: wallet.id,
+      externalPartyId: party.id,
+      externalPaymentMethodId: method.id,
+      description: "ملاحظة معدلة",
+    }),
+  );
+  assert.equal(editedTransaction.externalPaymentMethodSnapshot.label, "محفظة الهاتف");
+
+  const removal = await removePaymentMethod(method.id);
+  assert.deepEqual(removal, { removed: false, archived: true });
+  const saved = await updateTransaction(
+    transaction.id,
+    operation({
+      accountId: wallet.id,
+      externalPartyId: party.id,
+      externalPaymentMethodId: method.id,
+      description: "بعد الأرشفة",
+    }),
+  );
+  assert.equal(saved.externalPaymentMethodId, method.id);
+  assert.equal(saved.externalPaymentMethodSnapshot.label, "محفظة الهاتف");
+  assert.equal((await getExternalParty(party.id)).paymentMethods[0].isArchived, true);
+
+  closeDatabase();
+  assert.equal((await getTransaction(transaction.id)).id, transaction.id);
+
+  await deleteTransaction(transaction.id);
+  assert.deepEqual(await removePaymentMethod(method.id), {
+    removed: true,
+    archived: false,
+  });
+});
+
+test("manages multiple methods, party edits, archive and restore without touching balances", async () => {
+  const { wallet, party } = await createFixture();
+  const secondMethod = await createPaymentMethod(party.id, {
+    label: "حساب احتياطي",
+    type: "bank_account",
+    identifier: "123456789",
+  });
+  const updatedParty = await updateExternalParty(party.id, {
+    name: "أحمد Kabda",
+    notes: "محدّث",
+  });
+  await updatePaymentMethod(secondMethod.id, {
+    label: "حساب البنك",
+    type: "bank_account",
+    identifier: "987654321",
+  });
+
+  assert.equal(updatedParty.name, "أحمد Kabda");
+  assert.equal((await getExternalParty(party.id)).paymentMethods.length, 2);
+  await archiveExternalParty(party.id);
+  await assert.rejects(
+    createTransaction(
+      operation({ accountId: wallet.id, externalPartyId: party.id }),
+    ),
+    { code: "PARTY_ARCHIVED" },
+  );
+  await restoreExternalParty(party.id);
+  await restorePaymentMethod(secondMethod.id);
+  await createTransaction(
+    operation({ accountId: wallet.id, externalPartyId: party.id }),
+  );
+  await createTransaction(
+    operation({
+      type: TRANSACTION_TYPES.income,
+      amountMinor: 300,
+      accountId: wallet.id,
+      externalPartyId: party.id,
+    }),
+  );
+
+  const history = await getPartyFinancialHistory(party.id);
+  assert.equal(history.paidMinor, 1000n);
+  assert.equal(history.receivedMinor, 300n);
+  assert.equal(history.transactionCount, 2);
+  assert.equal(history.firstTransactionDate, "2026-05-10");
+  assert.equal(history.latestTransactionDate, "2026-05-10");
+  assert.equal(
+    (await listAccountsWithCurrentBalances()).accounts.find(
+      (account) => account.id === wallet.id,
+    ).currentBalanceMinor,
+    14300,
+  );
+  assert.equal((await listAccounts()).length, 2);
+});
+
+test("rejects a ledger operation that would make an account balance unsafe", async () => {
+  const { wallet } = await createFixture();
+  const largeAccount = await createAccount({
+    name: "حساب كبير",
+    type: "bank",
+    openingBalanceMinor: Number.MAX_SAFE_INTEGER,
+  });
+
+  await assert.rejects(
+    createTransaction(
+      operation({
+        type: TRANSACTION_TYPES.income,
+        amountMinor: 1,
+        accountId: largeAccount.id,
+      }),
+    ),
+    { code: "BALANCE_OUT_OF_RANGE" },
+  );
+  assert.equal((await listTransactions()).length, 0);
+  assert.equal(
+    (await listAccountsWithCurrentBalances()).accounts.find(
+      (account) => account.id === wallet.id,
+    ).currentBalanceMinor,
+    15000,
+  );
+});

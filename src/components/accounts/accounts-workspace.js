@@ -3,14 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import AccountCard from "./account-card";
 import AccountForm from "./account-form";
+import { formatIlsAmount } from "@/utils/money";
 import {
   archiveAccount,
   createAccount,
   deleteAccount,
-  listAccounts,
   restoreAccount,
   updateAccount,
 } from "@/services/accounts-service";
+import { listAccountsWithCurrentBalances } from "@/services/financial-summary-service";
 
 function getAccountActionMessage(error) {
   switch (error.code) {
@@ -23,10 +24,24 @@ function getAccountActionMessage(error) {
   }
 }
 
+function getBalanceLoadMessage(error) {
+  if (
+    error instanceof TypeError &&
+    error.message.includes("unsupported type")
+  ) {
+    return "يوجد سجل معاملة قديم أو غير معروف؛ حُفظ كما هو، لكن لا يمكن احتسابه بأمان ضمن الرصيد.";
+  }
+  if (error instanceof RangeError) {
+    return "تعذر عرض الرصيد لأن قيمة أحد الحسابات تتجاوز النطاق العددي المدعوم.";
+  }
+  return "تعذر تحميل الحسابات أو احتساب أرصدتها من قاعدة البيانات المحلية.";
+}
+
 export default function AccountsWorkspace() {
   const [accounts, setAccounts] = useState([]);
+  const [totalBalanceMinor, setTotalBalanceMinor] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState("active");
   const [formMode, setFormMode] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -38,13 +53,15 @@ export default function AccountsWorkspace() {
     if (showLoading) {
       setLoading(true);
     }
-    setLoadError(false);
+    setLoadError("");
 
     try {
-      setAccounts(await listAccounts());
+      const summary = await listAccountsWithCurrentBalances();
+      setAccounts(summary.accounts);
+      setTotalBalanceMinor(summary.totalBalanceMinor);
     } catch (error) {
-      console.error("Unable to load MIZAN accounts.", error);
-      setLoadError(true);
+      console.error("Unable to load MIZAN account balances.", error);
+      setLoadError(getBalanceLoadMessage(error));
     } finally {
       if (showLoading) {
         setLoading(false);
@@ -55,16 +72,17 @@ export default function AccountsWorkspace() {
   useEffect(() => {
     let active = true;
 
-    listAccounts()
-      .then((loadedAccounts) => {
+    listAccountsWithCurrentBalances()
+      .then((summary) => {
         if (active) {
-          setAccounts(loadedAccounts);
+          setAccounts(summary.accounts);
+          setTotalBalanceMinor(summary.totalBalanceMinor);
         }
       })
       .catch((error) => {
-        console.error("Unable to load MIZAN accounts.", error);
+        console.error("Unable to load MIZAN account balances.", error);
         if (active) {
-          setLoadError(true);
+          setLoadError(getBalanceLoadMessage(error));
         }
       })
       .finally(() => {
@@ -136,11 +154,15 @@ export default function AccountsWorkspace() {
     <section className="space-y-6" aria-label="إدارة الحسابات">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
+          <p className="text-sm font-semibold text-foreground">
+            إجمالي الأرصدة الحالية:{" "}
+            <span dir="ltr">{formatIlsAmount(totalBalanceMinor)}</span>
+          </p>
           <p className="text-sm text-muted">
             {activeCount} حساب نشط · {archivedCount} حساب مؤرشف
           </p>
           <p className="mt-1 text-xs text-muted">
-            الأرصدة المعروضة افتتاحية؛ ستُحدّث الأرصدة الحالية عند إضافة المعاملات في مرحلة لاحقة.
+            الإجمالي يشمل الحسابات المؤرشفة، ويُشتق من الأرصدة الافتتاحية وسجل العمليات.
           </p>
         </div>
         <button
@@ -223,7 +245,7 @@ export default function AccountsWorkspace() {
           role="alert"
         >
           <p className="text-sm text-red-800 dark:text-red-200">
-            تعذر تحميل الحسابات من قاعدة البيانات المحلية.
+            {loadError}
           </p>
           <button
             className="mt-3 min-h-10 rounded-lg border border-red-300 px-4 text-sm font-semibold text-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-600 dark:border-red-800 dark:text-red-200"

@@ -1,11 +1,13 @@
 export const DATABASE_NAME = "mizan-local";
-export const DATABASE_VERSION = 1;
+export const DATABASE_VERSION = 2;
 
 export const STORE_NAMES = Object.freeze({
   accounts: "accounts",
   transactions: "transactions",
   bills: "bills",
   settings: "settings",
+  externalParties: "externalParties",
+  externalPaymentMethods: "externalPaymentMethods",
 });
 
 export const STORE_DEFINITIONS = Object.freeze([
@@ -21,6 +23,13 @@ export const STORE_DEFINITIONS = Object.freeze([
       { name: "by-date", keyPath: "date" },
       { name: "by-account-id", keyPath: "accountId" },
       { name: "by-category-id", keyPath: "categoryId" },
+      { name: "by-type", keyPath: "type" },
+      { name: "by-destination-account-id", keyPath: "destinationAccountId" },
+      { name: "by-external-party-id", keyPath: "externalPartyId" },
+      {
+        name: "by-external-payment-method-id",
+        keyPath: "externalPaymentMethodId",
+      },
     ],
   },
   {
@@ -35,6 +44,22 @@ export const STORE_DEFINITIONS = Object.freeze([
     name: STORE_NAMES.settings,
     keyPath: "key",
     indexes: [],
+  },
+  {
+    name: STORE_NAMES.externalParties,
+    keyPath: "id",
+    indexes: [
+      { name: "by-name", keyPath: "name" },
+      { name: "by-is-archived", keyPath: "isArchived" },
+    ],
+  },
+  {
+    name: STORE_NAMES.externalPaymentMethods,
+    keyPath: "id",
+    indexes: [
+      { name: "by-party-id", keyPath: "partyId" },
+      { name: "by-is-archived", keyPath: "isArchived" },
+    ],
   },
 ]);
 

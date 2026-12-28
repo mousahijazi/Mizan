@@ -60,7 +60,9 @@ export function formatAgorotForInput(amountMinor) {
 }
 
 export function formatIlsAmount(amountMinor, locale = "ar-IL") {
-  assertSafeAgorot(amountMinor);
+  if (typeof amountMinor !== "bigint") {
+    assertSafeAgorot(amountMinor);
+  }
 
   const amount = BigInt(amountMinor);
   const isNegative = amount < 0n;

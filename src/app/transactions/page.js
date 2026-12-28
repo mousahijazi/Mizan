@@ -1,10 +1,15 @@
-import SectionPlaceholder from "@/components/common/section-placeholder";
+import TransactionsWorkspace from "@/components/transactions/transactions-workspace";
+import PageHeading from "@/components/common/page-heading";
 
 export default function TransactionsPage() {
   return (
-    <SectionPlaceholder
-      title="المعاملات"
-      description="مساحة مخصصة لمراجعة الدخل والمصروفات والتحويلات."
-    />
+    <>
+      <PageHeading
+        eyebrow="السجل المالي"
+        title="المعاملات"
+        description="سجّل الدخل والمصروفات والتحويلات الداخلية، وراجعها مع رصيدك المشتق من السجل."
+      />
+      <TransactionsWorkspace />
+    </>
   );
 }

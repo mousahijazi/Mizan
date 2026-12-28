@@ -46,12 +46,16 @@ export default function AccountCard({
         </div>
 
         <div className="min-w-36 text-start">
-          <p className="text-xs font-medium text-muted">الرصيد الافتتاحي</p>
+          <p className="text-xs font-medium text-muted">الرصيد الحالي</p>
           <p
             className="mt-1 text-xl font-bold tracking-tight text-foreground"
             dir="ltr"
           >
-            {formatIlsAmount(account.openingBalanceMinor)}
+            {formatIlsAmount(account.currentBalanceMinor)}
+          </p>
+          <p className="mt-1 text-xs text-muted">
+            افتتاحي:{" "}
+            <span dir="ltr">{formatIlsAmount(account.openingBalanceMinor)}</span>
           </p>
         </div>
       </div>

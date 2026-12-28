@@ -118,6 +118,24 @@ function saveAccount(accountStore, account) {
   return requestToPromise(putRequest).then(() => account);
 }
 
+function countAccountTransactions(transaction, id) {
+  const transactionStore = getObjectStore(
+    transaction,
+    STORE_NAMES.transactions,
+  );
+  const sourceCount = transactionStore.index("by-account-id").count(id);
+  const destinationCount = transactionStore
+    .index("by-destination-account-id")
+    .count(id);
+
+  return Promise.all([
+    requestToPromise(sourceCount),
+    requestToPromise(destinationCount),
+  ]).then(([sourceReferences, destinationReferences]) =>
+    sourceReferences + destinationReferences,
+  );
+}
+
 function setArchived(id, isArchived) {
   validateAccountId(id);
 
@@ -225,37 +243,18 @@ export async function updateAccount(id, input) {
           return saveUpdatedAccount();
         }
 
-        const referenceCount = getObjectStore(
-          transaction,
-          STORE_NAMES.transactions,
-        )
-          .index("by-account-id")
-          .count(id);
+        return countAccountTransactions(transaction, id).then(
+          (referenceCount) => {
+            if (referenceCount > 0) {
+              throw new AccountsServiceError(
+                "ACCOUNT_HAS_TRANSACTIONS",
+                "An account opening balance cannot change after transactions are linked.",
+              );
+            }
 
-        return new Promise((resolve, reject) => {
-          referenceCount.addEventListener(
-            "error",
-            () => reject(referenceCount.error),
-            { once: true },
-          );
-          referenceCount.addEventListener(
-            "success",
-            () => {
-              if (referenceCount.result > 0) {
-                reject(
-                  new AccountsServiceError(
-                    "ACCOUNT_HAS_TRANSACTIONS",
-                    "An account opening balance cannot change after transactions are linked.",
-                  ),
-                );
-                return;
-              }
-
-              saveUpdatedAccount().then(resolve, reject);
-            },
-            { once: true },
-          );
-        });
+            return saveUpdatedAccount();
+          },
+        );
       }),
   );
 }
@@ -275,41 +274,20 @@ export async function deleteAccount(id) {
     [STORE_NAMES.accounts, STORE_NAMES.transactions],
     (transaction) =>
       getAccountOrReject(transaction, id, (account, accountStore) => {
-        const referenceCount = getObjectStore(
-          transaction,
-          STORE_NAMES.transactions,
-        )
-          .index("by-account-id")
-          .count(id);
-
-        return new Promise((resolve, reject) => {
-          referenceCount.addEventListener(
-            "error",
-            () => reject(referenceCount.error),
-            { once: true },
-          );
-          referenceCount.addEventListener(
-            "success",
-            () => {
-              if (referenceCount.result > 0) {
-                reject(
-                  new AccountsServiceError(
-                    "ACCOUNT_HAS_TRANSACTIONS",
-                    "Accounts with linked transactions cannot be deleted.",
-                  ),
-                );
-                return;
-              }
-
-              const deleteRequest = accountStore.delete(account.id);
-              requestToPromise(deleteRequest).then(
-                () => resolve(account.id),
-                reject,
+        return countAccountTransactions(transaction, id).then(
+          (referenceCount) => {
+            if (referenceCount > 0) {
+              throw new AccountsServiceError(
+                "ACCOUNT_HAS_TRANSACTIONS",
+                "Accounts with linked transactions cannot be deleted.",
               );
-            },
-            { once: true },
-          );
-        });
+            }
+
+            return requestToPromise(accountStore.delete(account.id)).then(
+              () => account.id,
+            );
+          },
+        );
       }),
   );
 }

@@ -75,6 +75,50 @@ test("defaults the account currency to ILS", async () => {
   assert.equal(account.currency, "ILS");
 });
 
+test("persists explicit supported account currencies and precision", async () => {
+  const account = await createAccount({
+    name: "محفظة دينار",
+    type: "cash",
+    currencyCode: "JOD",
+    openingBalanceMinor: 1001,
+  });
+
+  assert.equal(account.currencyCode, "JOD");
+  assert.equal(account.currency, "JOD");
+  assert.equal(account.currencyMinorUnitDigits, 3);
+  assert.equal((await getAccount(account.id)).currencyCode, "JOD");
+
+  await assert.rejects(
+    createAccount(
+      accountDetails({ currencyCode: "EUR", currency: "EUR" }),
+    ),
+    (error) =>
+      error.code === "INVALID_ACCOUNT" &&
+      Boolean(error.fieldErrors.currencyCode),
+  );
+});
+
+test("allows currency changes only before transaction history exists", async () => {
+  const account = await createAccount(
+    accountDetails({ currencyCode: "ILS", currency: "ILS" }),
+  );
+  const updated = await updateAccount(
+    account.id,
+    accountDetails({ currencyCode: "USD", currency: "USD" }),
+  );
+  assert.equal(updated.currencyCode, "USD");
+  assert.equal(updated.currencyMinorUnitDigits, 2);
+
+  await addTransactionReference(account.id);
+  await assert.rejects(
+    updateAccount(
+      account.id,
+      accountDetails({ currencyCode: "JOD", currency: "JOD" }),
+    ),
+    { code: "ACCOUNT_CURRENCY_HAS_TRANSACTIONS" },
+  );
+});
+
 test("persists negative opening balances and rejects malformed or unsafe values", async () => {
   const account = await createAccount(
     accountDetails({ name: "رصيد سالب", openingBalanceMinor: -5050 }),

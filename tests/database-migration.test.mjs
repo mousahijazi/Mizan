@@ -76,7 +76,7 @@ test("upgrades v1 additively and preserves existing account and transaction reco
   await createVersionOneDatabase();
 
   const database = await openDatabase();
-  assert.equal(DATABASE_VERSION, 2);
+  assert.equal(DATABASE_VERSION, 3);
   for (const storeName of Object.values(STORE_NAMES)) {
     assert.equal(database.objectStoreNames.contains(storeName), true);
   }
@@ -108,5 +108,26 @@ test("upgrades v1 additively and preserves existing account and transaction reco
       ]),
   );
   assert.equal(accounts[0].openingBalanceMinor, 12000);
+  assert.equal(accounts[0].currencyCode, "ILS");
+  assert.equal(accounts[0].currencyMinorUnitDigits, 2);
   assert.equal(transactions[0].amountMinor, 100);
+  assert.equal(transactions[0].transactionCurrency, "ILS");
+  assert.equal(transactions[0].accountCurrencyAtTransaction, "ILS");
+  assert.equal(transactions[0].accountAmountMinor, 100);
+  assert.equal(transactions[0].exchangeRate.numerator, 1);
+  assert.equal(transactions[0].exchangeRate.denominator, 1);
+  assert.equal(transactions[0].exchangeRate.sourceClass, "legacy");
+
+  closeDatabase();
+  const reopened = await openDatabase();
+  assert.equal(reopened.version, DATABASE_VERSION);
+  const reopenedAccounts = await runReadTransaction(
+    STORE_NAMES.accounts,
+    (transaction) =>
+      requestToPromise(
+        transaction.objectStore(STORE_NAMES.accounts).getAll(),
+      ),
+  );
+  assert.equal(reopenedAccounts[0].openingBalanceMinor, 12000);
+  assert.equal(reopenedAccounts[0].currencyCode, "ILS");
 });

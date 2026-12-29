@@ -185,3 +185,43 @@ test("rolls back a failed upgrade without losing records and permits a retry", a
   assert.equal(database.version, DATABASE_VERSION);
   assert.equal(account.openingBalanceMinor, -2500);
 });
+
+test("aborts a malformed legacy migration without rewriting the existing account", async () => {
+  const v2Request = window.indexedDB.open(DATABASE_NAME, 2);
+  v2Request.onupgradeneeded = () => {
+    v2Request.result.createObjectStore(STORE_NAMES.accounts, {
+      keyPath: "id",
+    });
+  };
+  const v2Database = await openRequest(v2Request);
+  const writeTransaction = v2Database.transaction(
+    STORE_NAMES.accounts,
+    "readwrite",
+  );
+  await requestToPromise(
+    writeTransaction
+      .objectStore(STORE_NAMES.accounts)
+      .add({
+        id: "malformed-account",
+        name: "عطل",
+        openingBalanceMinor: 1.5,
+      }),
+  );
+  v2Database.close();
+
+  await assert.rejects(openDatabase(), /Unable to open|Aborted|malformed/i);
+
+  const recoveryRequest = window.indexedDB.open(DATABASE_NAME, 2);
+  const recovered = await openRequest(recoveryRequest);
+  const readTransaction = recovered.transaction(
+    STORE_NAMES.accounts,
+    "readonly",
+  );
+  const account = await requestToPromise(
+    readTransaction
+      .objectStore(STORE_NAMES.accounts)
+      .get("malformed-account"),
+  );
+  assert.equal(account.openingBalanceMinor, 1.5);
+  recovered.close();
+});

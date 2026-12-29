@@ -1,5 +1,5 @@
 export const DATABASE_NAME = "mizan-local";
-export const DATABASE_VERSION = 2;
+export const DATABASE_VERSION = 3;
 
 export const STORE_NAMES = Object.freeze({
   accounts: "accounts",
@@ -63,6 +63,182 @@ export const STORE_DEFINITIONS = Object.freeze([
   },
 ]);
 
+function abortMigration(transaction, error) {
+  try {
+    transaction.abort();
+  } catch (abortError) {
+    throw new AggregateError(
+      [error, abortError],
+      "The currency migration and transaction abort both failed.",
+    );
+  }
+  throw error;
+}
+
+function migrateLegacyCurrencyData(database, transaction) {
+  const state = {
+    accountsComplete: false,
+    transactionsComplete: false,
+    accountCount: 0,
+    transactionCount: 0,
+  };
+
+  const completeMigration = () => {
+    if (!state.accountsComplete || !state.transactionsComplete) {
+      return;
+    }
+
+    const settingsStore = getSettingsStore(database, transaction);
+    settingsStore.put({
+      key: "currency-migration",
+      status: "complete",
+      fromVersion: DATABASE_VERSION - 1,
+      toVersion: DATABASE_VERSION,
+      startedAt: new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+      recordCounts: {
+        accounts: state.accountCount,
+        transactions: state.transactionCount,
+      },
+    });
+  };
+
+  const accountsStore = transaction.objectStore(STORE_NAMES.accounts);
+  const accountCursor = accountsStore.openCursor();
+  accountCursor.onsuccess = () => {
+    const cursor = accountCursor.result;
+    if (!cursor) {
+      state.accountsComplete = true;
+      completeMigration();
+      return;
+    }
+
+    try {
+      const account = cursor.value;
+      if (
+        typeof account.id !== "string" ||
+        !account.id.trim() ||
+        !Number.isSafeInteger(account.openingBalanceMinor)
+      ) {
+        throw new TypeError(
+          "A legacy account is malformed and cannot be migrated safely.",
+        );
+      }
+
+      const existingCurrency =
+        account.currencyCode ?? account.currency;
+      if (existingCurrency && existingCurrency !== "ILS") {
+        throw new RangeError(
+          "A legacy account contains a currency that was not ILS.",
+        );
+      }
+
+      state.accountCount += 1;
+      cursor.update({
+        ...account,
+        currency: "ILS",
+        currencyCode: "ILS",
+        currencyMinorUnitDigits: 2,
+      });
+      cursor.continue();
+    } catch (error) {
+      abortMigration(transaction, error);
+    }
+  };
+  accountCursor.onerror = () => {
+    abortMigration(transaction, accountCursor.error || new Error(
+      "Unable to read legacy accounts during migration.",
+    ));
+  };
+
+  const transactionsStore = transaction.objectStore(STORE_NAMES.transactions);
+  const transactionCursor = transactionsStore.openCursor();
+  transactionCursor.onsuccess = () => {
+    const cursor = transactionCursor.result;
+    if (!cursor) {
+      state.transactionsComplete = true;
+      completeMigration();
+      return;
+    }
+
+    try {
+      const record = cursor.value;
+      if (
+        typeof record.id !== "string" ||
+        !record.id.trim() ||
+        !Number.isSafeInteger(record.amountMinor)
+      ) {
+        throw new TypeError(
+          "A legacy transaction is malformed and cannot be migrated safely.",
+        );
+      }
+
+      const existingTransactionCurrency =
+        record.transactionCurrency ?? "ILS";
+      if (
+        existingTransactionCurrency !== "ILS" ||
+        (record.accountCurrencyAtTransaction &&
+          record.accountCurrencyAtTransaction !== "ILS")
+      ) {
+        throw new RangeError(
+          "A legacy transaction already contains unsupported currency metadata.",
+        );
+      }
+
+      const migrated = {
+        ...record,
+        transactionCurrency: "ILS",
+        transactionAmountMinor:
+          record.transactionAmountMinor ?? record.amountMinor,
+        transactionAmountMinorDigits: 2,
+        accountCurrencyAtTransaction: "ILS",
+        accountAmountMinor: record.accountAmountMinor ?? record.amountMinor,
+        accountAmountMinorDigits: 2,
+        exchangeRate: record.exchangeRate ?? {
+          baseCurrency: "ILS",
+          quoteCurrency: "ILS",
+          numerator: 1,
+          denominator: 1,
+          provider: "mizan-legacy",
+          retrievedAt: null,
+          effectiveDate: record.date || null,
+          sourceClass: "legacy",
+          originalPrecision: 2,
+          roundingMode: "none",
+        },
+        legacyMigrationVersion: 3,
+      };
+
+      if (record.type === "transfer") {
+        migrated.sourceAmountMinor =
+          record.sourceAmountMinor ?? record.amountMinor;
+        migrated.destinationAmountMinor =
+          record.destinationAmountMinor ?? record.amountMinor;
+        migrated.sourceCurrencyAtTransaction = "ILS";
+        migrated.destinationCurrencyAtTransaction = "ILS";
+      }
+
+      state.transactionCount += 1;
+      cursor.update(migrated);
+      cursor.continue();
+    } catch (error) {
+      abortMigration(transaction, error);
+    }
+  };
+  transactionCursor.onerror = () => {
+    abortMigration(transaction, transactionCursor.error || new Error(
+      "Unable to read legacy transactions during migration.",
+    ));
+  };
+}
+
+function getSettingsStore(database, transaction) {
+  if (!database.objectStoreNames.contains(STORE_NAMES.settings)) {
+    throw new TypeError("The settings store is unavailable for migration.");
+  }
+  return transaction.objectStore(STORE_NAMES.settings);
+}
+
 export function upgradeDatabase(database, transaction) {
   if (!transaction) {
     throw new Error("The IndexedDB upgrade transaction is unavailable.");
@@ -81,4 +257,6 @@ export function upgradeDatabase(database, transaction) {
       }
     }
   }
+
+  migrateLegacyCurrencyData(database, transaction);
 }

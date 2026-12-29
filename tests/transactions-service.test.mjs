@@ -101,6 +101,75 @@ test("creates free income and expense entries without requiring a party", async 
   assert.equal((await listTransactions()).length, 2);
 });
 
+test("preserves same-currency transaction amounts and exact intrinsic snapshots", async () => {
+  const { wallet } = await createFixture();
+  const expense = await createTransaction(
+    operation({ accountId: wallet.id, amountMinor: 1000 }),
+  );
+
+  assert.equal(expense.transactionCurrency, "ILS");
+  assert.equal(expense.transactionAmountMinor, 1000);
+  assert.equal(expense.accountCurrencyAtTransaction, "ILS");
+  assert.equal(expense.accountAmountMinor, 1000);
+  assert.equal(expense.exchangeRate.numerator, 1);
+  assert.equal(expense.exchangeRate.denominator, 1);
+  assert.equal(expense.exchangeRate.sourceClass, "intrinsic");
+});
+
+test("preserves cross-currency originals and converted account amounts", async () => {
+  const { wallet } = await createFixture();
+  const expense = await createTransaction(
+    operation({
+      accountId: wallet.id,
+      amountMinor: 500,
+      transactionCurrency: "USD",
+      transactionAmountMinor: 500,
+      exchangeRate: {
+        baseCurrency: "USD",
+        quoteCurrency: "ILS",
+        numerator: 333,
+        denominator: 100,
+        provider: "synthetic",
+        retrievedAt: "2026-12-29T12:00:00.000Z",
+        effectiveDate: "2026-12-29",
+        sourceClass: "manual",
+        originalPrecision: 6,
+        roundingMode: "half-expand",
+      },
+    }),
+  );
+
+  assert.equal(expense.transactionCurrency, "USD");
+  assert.equal(expense.transactionAmountMinor, 500);
+  assert.equal(expense.accountCurrencyAtTransaction, "ILS");
+  assert.equal(expense.accountAmountMinor, 1665);
+  assert.equal(expense.amountMinor, 1665);
+  assert.equal(expense.exchangeRate.numerator, 333);
+  assert.equal(expense.exchangeRate.denominator, 100);
+  assert.equal(expense.exchangeRate.sourceClass, "manual");
+
+  const summary = await listAccountsWithCurrentBalances();
+  assert.equal(
+    summary.accounts.find((account) => account.id === wallet.id)
+      .currentBalanceMinor,
+    13335,
+  );
+});
+
+test("requires an exact snapshot for cross-currency transactions", async () => {
+  const { wallet } = await createFixture();
+  await assert.rejects(
+    createTransaction(
+      operation({
+        accountId: wallet.id,
+        transactionCurrency: "USD",
+        transactionAmountMinor: 500,
+      }),
+    ),
+    { code: "EXCHANGE_RATE_REQUIRED" },
+  );
+});
+
 test("party and payment-method records do not change personal account balances", async () => {
   await createFixture();
   const summary = await listAccountsWithCurrentBalances();
@@ -294,6 +363,28 @@ test("rejects missing and archived source or destination account references", as
       }),
     ),
     { code: "ACCOUNT_ARCHIVED" },
+  );
+});
+
+test("defers cross-currency transfers without changing same-currency behavior", async () => {
+  const { wallet } = await createFixture();
+  const usdAccount = await createAccount({
+    name: "حساب الدولار",
+    type: "bank",
+    currencyCode: "USD",
+    openingBalanceMinor: 10000,
+  });
+
+  await assert.rejects(
+    createTransaction(
+      operation({
+        type: TRANSACTION_TYPES.transfer,
+        amountMinor: 500,
+        accountId: wallet.id,
+        destinationAccountId: usdAccount.id,
+      }),
+    ),
+    { code: "CROSS_CURRENCY_TRANSFER_NOT_IMPLEMENTED" },
   );
 });
 

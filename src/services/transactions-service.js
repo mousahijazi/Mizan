@@ -6,6 +6,11 @@ import {
 } from "../db/database.js";
 import { STORE_NAMES } from "../db/schema.js";
 import { calculateAccountBalances } from "../utils/account-balances.js";
+import {
+  convertMinorUnits,
+  getCurrency,
+  isSupportedCurrency,
+} from "../utils/currency.js";
 import { PAYMENT_METHOD_TYPES } from "./external-parties-service.js";
 
 export const TRANSACTION_TYPES = Object.freeze({
@@ -91,6 +96,10 @@ function normalizeOptionalId(value) {
 export function validateTransactionInput(input) {
   const type = input?.type;
   const amountMinor = input?.amountMinor;
+  const transactionAmountMinor =
+    input?.transactionAmountMinor ?? amountMinor;
+  const transactionCurrency =
+    input?.transactionCurrency ?? "ILS";
   const accountId =
     typeof input?.accountId === "string" ? input.accountId.trim() : "";
   const destinationAccountId =
@@ -110,9 +119,16 @@ export function validateTransactionInput(input) {
     fieldErrors.type = "Choose a supported operation type.";
   }
 
-  if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+  if (
+    !Number.isSafeInteger(transactionAmountMinor) ||
+    transactionAmountMinor <= 0
+  ) {
     fieldErrors.amountMinor =
       "The amount must be a positive safe integer number of agorot.";
+  }
+  if (!isSupportedCurrency(transactionCurrency)) {
+    fieldErrors.transactionCurrency =
+      "Choose a supported transaction currency.";
   }
 
   if (!accountId) {
@@ -166,6 +182,13 @@ export function validateTransactionInput(input) {
   return {
     type,
     amountMinor,
+    transactionAmountMinor,
+    transactionCurrency,
+    transactionAmountMinorDigits:
+      isSupportedCurrency(transactionCurrency)
+        ? getCurrency(transactionCurrency).minorUnitDigits
+        : null,
+    exchangeRate: input?.exchangeRate ?? null,
     accountId,
     ...(type === TRANSACTION_TYPES.transfer ? { destinationAccountId } : {}),
     date,
@@ -214,6 +237,116 @@ function loadReferences(transaction, details, existing = null) {
         "The selected personal account does not exist.",
         { accountId: "Choose an existing personal account." },
       );
+    }
+
+    const sourceCurrency =
+      sourceAccount.currencyCode ??
+      sourceAccount.currency ??
+      "ILS";
+    const sourceCurrencyDetails = getCurrency(sourceCurrency);
+
+    if (details.type === TRANSACTION_TYPES.transfer) {
+      if (!destinationAccount) {
+        throw new TransactionsServiceError(
+          "ACCOUNT_NOT_FOUND",
+          "The destination personal account does not exist.",
+          { destinationAccountId: "Choose an existing destination account." },
+        );
+      }
+      const destinationCurrency =
+        destinationAccount.currencyCode ??
+        destinationAccount.currency ??
+        "ILS";
+      if (sourceCurrency !== destinationCurrency) {
+        throw new TransactionsServiceError(
+          "CROSS_CURRENCY_TRANSFER_NOT_IMPLEMENTED",
+          "Cross-currency transfers are not implemented in this stage.",
+        );
+      }
+
+      details.accountCurrencyAtTransaction = sourceCurrency;
+      details.accountAmountMinorDigits = sourceCurrencyDetails.minorUnitDigits;
+      details.accountAmountMinor = details.transactionAmountMinor;
+      details.amountMinor = details.transactionAmountMinor;
+      details.sourceAmountMinor = details.transactionAmountMinor;
+      details.destinationAmountMinor = details.transactionAmountMinor;
+      details.sourceCurrencyAtTransaction = sourceCurrency;
+      details.destinationCurrencyAtTransaction = destinationCurrency;
+      details.exchangeRate = {
+        baseCurrency: sourceCurrency,
+        quoteCurrency: destinationCurrency,
+        numerator: 1,
+        denominator: 1,
+        provider: "mizan-intrinsic",
+        retrievedAt: null,
+        effectiveDate: null,
+        sourceClass: "intrinsic",
+        originalPrecision: sourceCurrencyDetails.minorUnitDigits,
+        roundingMode: "none",
+      };
+    } else {
+      const accountCurrencyDetails = getCurrency(sourceCurrency);
+      let exchangeRate;
+      let converted;
+
+      if (details.transactionCurrency === sourceCurrency) {
+        converted = convertMinorUnits({
+          sourceAmountMinor: details.transactionAmountMinor,
+          sourceCurrency: details.transactionCurrency,
+          destinationCurrency: sourceCurrency,
+          exchangeRate: { numerator: 1, denominator: 1 },
+        });
+        exchangeRate = {
+          baseCurrency: details.transactionCurrency,
+          quoteCurrency: sourceCurrency,
+          numerator: 1,
+          denominator: 1,
+          provider: "mizan-intrinsic",
+          retrievedAt: null,
+          effectiveDate: null,
+          sourceClass: "intrinsic",
+          originalPrecision:
+            getCurrency(details.transactionCurrency).minorUnitDigits,
+          roundingMode: "none",
+        };
+      } else {
+        if (!details.exchangeRate) {
+          throw new TransactionsServiceError(
+            "EXCHANGE_RATE_REQUIRED",
+            "An exact exchange-rate snapshot is required for a cross-currency operation.",
+          );
+        }
+        const rate = details.exchangeRate;
+        if (
+          rate.baseCurrency !== details.transactionCurrency ||
+          rate.quoteCurrency !== sourceCurrency
+        ) {
+          throw new TransactionsServiceError(
+            "INVALID_EXCHANGE_RATE",
+            "The exchange rate does not match the transaction currencies.",
+          );
+        }
+        converted = convertMinorUnits({
+          sourceAmountMinor: details.transactionAmountMinor,
+          sourceCurrency: details.transactionCurrency,
+          destinationCurrency: sourceCurrency,
+          exchangeRate: rate,
+        });
+        exchangeRate = {
+          ...rate,
+          numerator: Number(converted.numerator),
+          denominator: Number(converted.denominator),
+          sourceClass: rate.sourceClass || "manual",
+          roundingMode: "half-expand",
+        };
+      }
+
+      details.accountCurrencyAtTransaction = sourceCurrency;
+      details.accountAmountMinorDigits =
+        accountCurrencyDetails.minorUnitDigits;
+      details.accountAmountMinor = converted.amountMinor;
+      details.amountMinor = converted.amountMinor;
+      details.exchangeRate = exchangeRate;
     }
 
     const sameSource = existing?.accountId === details.accountId;

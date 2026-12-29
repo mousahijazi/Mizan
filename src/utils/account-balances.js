@@ -33,10 +33,14 @@ export function calculateAccountBalances(accounts, transactions) {
   }
 
   for (const entry of transactions) {
+    const accountAmountMinor =
+      entry.accountAmountMinor !== undefined
+        ? entry.accountAmountMinor
+        : entry.amountMinor;
     if (
       !OPERATION_TYPES.has(entry.type) ||
-      !Number.isSafeInteger(entry.amountMinor) ||
-      entry.amountMinor <= 0
+      !Number.isSafeInteger(accountAmountMinor) ||
+      accountAmountMinor <= 0
     ) {
       throw new TypeError(
         "A transaction has an unsupported type or invalid amount; balances cannot be calculated safely.",
@@ -44,9 +48,9 @@ export function calculateAccountBalances(accounts, transactions) {
     }
 
     if (entry.type === "income") {
-      apply(entry.accountId, entry.amountMinor);
+      apply(entry.accountId, accountAmountMinor);
     } else if (entry.type === "expense") {
-      apply(entry.accountId, -BigInt(entry.amountMinor));
+      apply(entry.accountId, -BigInt(accountAmountMinor));
     } else {
       if (
         typeof entry.destinationAccountId !== "string" ||
@@ -54,8 +58,26 @@ export function calculateAccountBalances(accounts, transactions) {
       ) {
         throw new TypeError("An internal transfer has invalid account references.");
       }
-      apply(entry.accountId, -BigInt(entry.amountMinor));
-      apply(entry.destinationAccountId, entry.amountMinor);
+      const sourceAmount =
+        entry.sourceAmountMinor !== undefined
+          ? entry.sourceAmountMinor
+          : accountAmountMinor;
+      const destinationAmount =
+        entry.destinationAmountMinor !== undefined
+          ? entry.destinationAmountMinor
+          : accountAmountMinor;
+      if (
+        !Number.isSafeInteger(sourceAmount) ||
+        sourceAmount <= 0 ||
+        !Number.isSafeInteger(destinationAmount) ||
+        destinationAmount <= 0
+      ) {
+        throw new TypeError(
+          "A transfer has an invalid amount; balances cannot be calculated safely.",
+        );
+      }
+      apply(entry.accountId, -BigInt(sourceAmount));
+      apply(entry.destinationAccountId, BigInt(destinationAmount));
     }
   }
 

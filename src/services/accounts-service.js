@@ -5,6 +5,10 @@ import {
   runWriteTransaction,
 } from "../db/database.js";
 import { STORE_NAMES } from "../db/schema.js";
+import {
+  getCurrency,
+  isSupportedCurrency,
+} from "../utils/currency.js";
 
 export const ACCOUNT_TYPES = Object.freeze({
   cash: "cash",
@@ -35,8 +39,10 @@ export function validateAccountInput(input) {
   const fieldErrors = {};
   const name = typeof input?.name === "string" ? input.name.trim() : "";
   const type = input?.type;
-  const currency =
-    input?.currency === undefined ? ACCOUNT_CURRENCY : input.currency;
+  const currencyCode =
+    input?.currencyCode ??
+    input?.currency ??
+    ACCOUNT_CURRENCY;
   const openingBalanceMinor = input?.openingBalanceMinor;
 
   if (!name) {
@@ -49,8 +55,9 @@ export function validateAccountInput(input) {
     fieldErrors.type = "Choose a supported account type.";
   }
 
-  if (currency !== ACCOUNT_CURRENCY) {
-    fieldErrors.currency = "Only ILS accounts are supported at this stage.";
+  if (!isSupportedCurrency(currencyCode)) {
+    fieldErrors.currency = "Choose a supported account currency.";
+    fieldErrors.currencyCode = "Choose a supported account currency.";
   }
 
   if (!Number.isSafeInteger(openingBalanceMinor)) {
@@ -69,7 +76,9 @@ export function validateAccountInput(input) {
   return {
     name,
     type,
-    currency,
+    currency: currencyCode,
+    currencyCode,
+    currencyMinorUnitDigits: getCurrency(currencyCode).minorUnitDigits,
     openingBalanceMinor,
   };
 }
@@ -239,13 +248,26 @@ export async function updateAccount(id, input) {
             updatedAt: new Date().toISOString(),
           });
 
-        if (details.openingBalanceMinor === account.openingBalanceMinor) {
+        const openingBalanceChanged =
+          details.openingBalanceMinor !== account.openingBalanceMinor;
+        const currentCurrency =
+          account.currencyCode ?? account.currency ?? ACCOUNT_CURRENCY;
+        const currencyChanged =
+          details.currencyCode !== currentCurrency;
+
+        if (!openingBalanceChanged && !currencyChanged) {
           return saveUpdatedAccount();
         }
 
         return countAccountTransactions(transaction, id).then(
           (referenceCount) => {
             if (referenceCount > 0) {
+              if (currencyChanged) {
+                throw new AccountsServiceError(
+                  "ACCOUNT_CURRENCY_HAS_TRANSACTIONS",
+                  "An account currency cannot change after transactions are linked.",
+                );
+              }
               throw new AccountsServiceError(
                 "ACCOUNT_HAS_TRANSACTIONS",
                 "An account opening balance cannot change after transactions are linked.",

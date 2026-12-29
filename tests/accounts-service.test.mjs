@@ -75,6 +75,28 @@ test("defaults the account currency to ILS", async () => {
   assert.equal(account.currency, "ILS");
 });
 
+test("persists negative opening balances and rejects malformed or unsafe values", async () => {
+  const account = await createAccount(
+    accountDetails({ name: "رصيد سالب", openingBalanceMinor: -5050 }),
+  );
+  assert.equal(account.openingBalanceMinor, -5050);
+
+  for (const openingBalanceMinor of [
+    undefined,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    1.5,
+    Number.MAX_SAFE_INTEGER + 1,
+  ]) {
+    await assert.rejects(
+      createAccount(accountDetails({ openingBalanceMinor })),
+      (error) =>
+        error.code === "INVALID_ACCOUNT" &&
+        Boolean(error.fieldErrors.openingBalanceMinor),
+    );
+  }
+});
+
 test("updates account fields while preserving identity and creation time", async () => {
   const created = await createAccount(accountDetails());
 

@@ -11,6 +11,8 @@ import {
   restorePaymentMethod,
   updateExternalParty,
   updatePaymentMethod,
+  validateExternalPartyInput,
+  validatePaymentMethodInput,
 } from "../src/services/external-parties-service.js";
 import {
   archiveAccount,
@@ -130,6 +132,71 @@ test("creates an associated operation with an optional party-owned payment metho
   });
 });
 
+test("validates party and payment-method details, including optional identifiers", async () => {
+  assert.throws(() => validateExternalPartyInput(null), {
+    code: "INVALID_PARTY",
+  });
+  assert.throws(
+    () => validateExternalPartyInput({ name: "x".repeat(101) }),
+    (error) =>
+      error.code === "INVALID_PARTY" && Boolean(error.fieldErrors.name),
+  );
+  assert.throws(
+    () =>
+      validateExternalPartyInput({
+        name: "متجر",
+        notes: "x".repeat(501),
+      }),
+    (error) =>
+      error.code === "INVALID_PARTY" && Boolean(error.fieldErrors.notes),
+  );
+  assert.throws(
+    () => validatePaymentMethodInput({ label: "", type: "unknown" }),
+    (error) =>
+      error.code === "INVALID_PAYMENT_METHOD" &&
+      Boolean(error.fieldErrors.label) &&
+      Boolean(error.fieldErrors.type),
+  );
+  assert.throws(
+    () =>
+      validatePaymentMethodInput({
+        label: "محفظة",
+        type: "mobile_wallet",
+        identifier: " ",
+      }),
+    (error) =>
+      error.code === "INVALID_PAYMENT_METHOD" &&
+      Boolean(error.fieldErrors.identifier),
+  );
+  assert.deepEqual(
+    validatePaymentMethodInput({
+      label: "نقد",
+      type: "other",
+      identifier: "",
+    }),
+    { label: "نقد", type: "other", identifier: "", notes: "" },
+  );
+});
+
+test("creates a party without a payment method and keeps historical party snapshots", async () => {
+  const { wallet } = await createFixture();
+  const party = await createExternalParty({ name: "مخبز", notes: "" });
+  const transaction = await createTransaction(
+    operation({ accountId: wallet.id, externalPartyId: party.id }),
+  );
+
+  assert.equal(transaction.externalPartyNameSnapshot, "مخبز");
+  assert.equal(transaction.externalPaymentMethodId, null);
+  assert.equal(transaction.externalPaymentMethodSnapshot, null);
+
+  await updateExternalParty(party.id, { name: "مخبز محدّث", notes: "عنوان جديد" });
+  await archiveExternalParty(party.id);
+  const saved = await getTransaction(transaction.id);
+
+  assert.equal(saved.externalPartyNameSnapshot, "مخبز");
+  assert.equal(saved.externalPaymentMethodSnapshot, null);
+});
+
 test("rejects invalid amounts, dates, party references, and mismatched methods", async () => {
   const { wallet, party, method } = await createFixture();
   assert.throws(
@@ -140,6 +207,19 @@ test("rejects invalid amounts, dates, party references, and mismatched methods",
     () => validateTransactionInput(operation({ date: "2026-02-30" })),
     { code: "INVALID_TRANSACTION" },
   );
+  for (const amountMinor of [
+    0,
+    1.5,
+    Number.MAX_SAFE_INTEGER + 1,
+    Number.NaN,
+  ]) {
+    assert.throws(
+      () => validateTransactionInput(operation({ amountMinor })),
+      (error) =>
+        error.code === "INVALID_TRANSACTION" &&
+        Boolean(error.fieldErrors.amountMinor),
+    );
+  }
 
   await assert.rejects(
     createTransaction(
@@ -170,6 +250,50 @@ test("rejects invalid amounts, dates, party references, and mismatched methods",
       }),
     ),
     { code: "PAYMENT_METHOD_PARTY_MISMATCH" },
+  );
+  await assert.rejects(
+    createTransaction(
+      operation({
+        accountId: wallet.id,
+        externalPartyId: "missing-party",
+      }),
+    ),
+    { code: "PARTY_NOT_FOUND" },
+  );
+});
+
+test("rejects missing and archived source or destination account references", async () => {
+  const { wallet, bank } = await createFixture();
+
+  await assert.rejects(
+    createTransaction(operation({ accountId: "missing-account" })),
+    { code: "ACCOUNT_NOT_FOUND" },
+  );
+  await assert.rejects(
+    createTransaction(
+      operation({
+        type: TRANSACTION_TYPES.transfer,
+        accountId: wallet.id,
+        destinationAccountId: "missing-account",
+      }),
+    ),
+    { code: "ACCOUNT_NOT_FOUND" },
+  );
+
+  await archiveAccount(wallet.id);
+  await assert.rejects(
+    createTransaction(operation({ accountId: wallet.id })),
+    { code: "ACCOUNT_ARCHIVED" },
+  );
+  await assert.rejects(
+    createTransaction(
+      operation({
+        type: TRANSACTION_TYPES.transfer,
+        accountId: bank.id,
+        destinationAccountId: wallet.id,
+      }),
+    ),
+    { code: "ACCOUNT_ARCHIVED" },
   );
 });
 
@@ -348,6 +472,8 @@ test("protects the party history and payment method reference after removal", as
     type: "mobile_wallet",
     identifier: "0590000000",
   });
+  await updateExternalParty(party.id, { name: "أحمد محدّث", notes: "تغيير لاحق" });
+  await archiveExternalParty(party.id);
   const editedTransaction = await updateTransaction(
     transaction.id,
     operation({
@@ -357,6 +483,7 @@ test("protects the party history and payment method reference after removal", as
       description: "ملاحظة معدلة",
     }),
   );
+  assert.equal(editedTransaction.externalPartyNameSnapshot, "أحمد");
   assert.equal(editedTransaction.externalPaymentMethodSnapshot.label, "محفظة الهاتف");
 
   const removal = await removePaymentMethod(method.id);
@@ -371,6 +498,7 @@ test("protects the party history and payment method reference after removal", as
     }),
   );
   assert.equal(saved.externalPaymentMethodId, method.id);
+  assert.equal(saved.externalPartyNameSnapshot, "أحمد");
   assert.equal(saved.externalPaymentMethodSnapshot.label, "محفظة الهاتف");
   assert.equal((await getExternalParty(party.id)).paymentMethods[0].isArchived, true);
 

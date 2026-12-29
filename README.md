@@ -33,6 +33,20 @@ Run the automated unit and IndexedDB service tests with:
 npm test
 ```
 
+The suite uses Node's built-in test runner and `fake-indexeddb`; each database
+test creates a fresh in-memory factory and closes its connection during
+cleanup. Coverage includes integer-money handling, financial services,
+reference protections, database transactions, and versioned upgrades.
+
+There is not yet a component-rendering test environment. The current suite
+executes plain JavaScript with Node, while the React components use JSX and
+browser interactions; rendering-only assertions would not reliably cover those
+behaviors. A later testing stage can add a small DOM/JSX test setup and focused
+interaction tests without changing the app's runtime architecture.
+
+External parties currently support archival rather than hard deletion; the
+service has no party-delete operation to exercise.
+
 ## Main areas
 
 - `src/app`: root layout and route pages

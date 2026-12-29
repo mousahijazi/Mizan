@@ -19,7 +19,7 @@ export async function listAccountsWithCurrentBalances() {
         ),
       ]),
   );
-  const { balances, totalBalanceMinor } = calculateAccountBalances(
+  const { balances, totalBalanceMinor, totalsByCurrency } = calculateAccountBalances(
     accounts,
     transactions,
   );
@@ -35,5 +35,5 @@ export async function listAccountsWithCurrentBalances() {
       return first.name.localeCompare(second.name, "ar");
     });
 
-  return { accounts: sortedAccounts, totalBalanceMinor };
+  return { accounts: sortedAccounts, totalBalanceMinor, totalsByCurrency };
 }

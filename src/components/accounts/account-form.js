@@ -7,9 +7,10 @@ import {
   validateAccountInput,
 } from "@/services/accounts-service";
 import {
-  formatAgorotForInput,
-  parseIlsToAgorot,
-} from "@/utils/money";
+  formatMinorUnits,
+  getCurrency,
+  parseDecimalToScaledMinor,
+} from "@/utils/currency";
 
 const typeLabels = {
   [ACCOUNT_TYPES.cash]: "نقدي",
@@ -33,10 +34,13 @@ export default function AccountForm({
   saving,
   setSaving,
 }) {
+  const currencyCode =
+    account?.currencyCode ?? account?.currency ?? ACCOUNT_CURRENCY;
+  const currency = getCurrency(currencyCode);
   const [name, setName] = useState(account?.name || "");
   const [type, setType] = useState(account?.type || ACCOUNT_TYPES.cash);
   const [openingBalance, setOpeningBalance] = useState(
-    formatAgorotForInput(account?.openingBalanceMinor ?? 0),
+    formatMinorUnits(account?.openingBalanceMinor ?? 0, currencyCode),
   );
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState("");
@@ -50,13 +54,16 @@ export default function AccountForm({
 
     let openingBalanceMinor;
     try {
-      openingBalanceMinor = parseIlsToAgorot(openingBalance);
+      openingBalanceMinor = parseDecimalToScaledMinor(
+        openingBalance,
+        currencyCode,
+      );
     } catch (error) {
       if (!(error instanceof RangeError || error instanceof TypeError)) {
         throw error;
       }
       setFieldErrors({
-        openingBalance: "أدخل مبلغًا صحيحًا مع منزلتين عشريتين كحد أقصى.",
+        openingBalance: `أدخل مبلغًا صحيحًا مع ${currency.minorUnitDigits} منازل عشرية كحد أقصى.`,
       });
       setFormError("");
       return;
@@ -67,7 +74,7 @@ export default function AccountForm({
       details = validateAccountInput({
         name,
         type,
-        currency: ACCOUNT_CURRENCY,
+        currencyCode,
         openingBalanceMinor,
       });
     } catch (error) {
@@ -115,7 +122,7 @@ export default function AccountForm({
           {account ? "تعديل الحساب" : "إضافة حساب"}
         </h2>
         <p className="mt-1 text-sm leading-6 text-muted">
-          تُحفظ الأرصدة كأغورات صحيحة لتجنب أخطاء الكسور العشرية.
+          تُحفظ الأرصدة بوحدات العملة الصغرى لتجنب أخطاء الكسور العشرية.
         </p>
       </div>
 
@@ -190,7 +197,11 @@ export default function AccountForm({
             className="min-h-12 w-full rounded-xl border border-border bg-background px-4 text-foreground"
             id="account-currency"
             readOnly
-            value={`${ACCOUNT_CURRENCY} - شيكل إسرائيلي`}
+            value={
+              currencyCode === "ILS"
+                ? `${ACCOUNT_CURRENCY} - شيكل إسرائيلي`
+                : currencyCode
+            }
           />
         </div>
 
@@ -214,7 +225,11 @@ export default function AccountForm({
                   openingBalance: undefined,
                 }));
               }}
-              placeholder="0.00"
+              placeholder={
+                currency.minorUnitDigits === 0
+                  ? "0"
+                  : `0.${"0".repeat(currency.minorUnitDigits)}`
+              }
               value={openingBalance}
               aria-describedby={
                 fieldErrors.openingBalance
@@ -224,7 +239,7 @@ export default function AccountForm({
               aria-invalid={Boolean(fieldErrors.openingBalance)}
             />
             <span className="pointer-events-none absolute inset-y-0 end-4 flex items-center text-sm text-muted">
-              ₪
+              {currencyCode === "ILS" ? "₪" : currencyCode}
             </span>
           </div>
           {fieldErrors.openingBalance ? (
@@ -236,7 +251,7 @@ export default function AccountForm({
             </p>
           ) : (
             <p className="mt-1 text-xs leading-5 text-muted" id="account-opening-balance-help">
-              يمكن إدخال رصيد سالب، مثل ‎-50.00.
+              يمكن إدخال رصيد سالب بالعملة المحددة.
             </p>
           )}
         </div>

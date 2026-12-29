@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   convertMinorUnits,
+  formatCurrencyMinorUnits,
   formatMinorUnits,
   getCurrency,
   parseDecimalToScaledMinor,
   parseRationalDecimal,
   validateSafeMinorAmount,
 } from "../src/utils/currency.js";
+import { formatIlsAmount } from "../src/utils/money.js";
 
 test("defines currency-specific minor-unit precision", () => {
   assert.equal(getCurrency("ILS").minorUnitDigits, 2);
@@ -24,6 +26,24 @@ test("parses and formats zero, two, and three-decimal currencies", () => {
   assert.equal(formatMinorUnits(1001, "JOD"), "1.001");
   assert.equal(formatMinorUnits(10050, "ILS"), "100.50");
   assert.throws(() => parseDecimalToScaledMinor("1.0001", "JOD"), RangeError);
+});
+
+test("parses and formats a zero-decimal currency in an isolated registry", () => {
+  const zeroDecimalFixture = Object.freeze({
+    TEST: Object.freeze({
+      code: "TEST",
+      minorUnitDigits: 0,
+      minorUnitScale: 1n,
+    }),
+  });
+
+  assert.equal(parseDecimalToScaledMinor("123", "TEST", zeroDecimalFixture), 123);
+  assert.equal(formatMinorUnits(123, "TEST", zeroDecimalFixture), "123");
+  assert.throws(
+    () => parseDecimalToScaledMinor("123.0", "TEST", zeroDecimalFixture),
+    RangeError,
+  );
+  assert.throws(() => parseDecimalToScaledMinor("1", "TEST"), RangeError);
 });
 
 test("converts exact rational rates once at the destination boundary", () => {
@@ -94,6 +114,45 @@ test("rounds exact remainders once and handles negative values", () => {
     }).amountMinor,
     -1,
   );
+  assert.equal(
+    convertMinorUnits({
+      sourceAmountMinor: 15,
+      sourceCurrency: "ILS",
+      destinationCurrency: "USD",
+      exchangeRate: { numerator: 1, denominator: 6 },
+    }).amountMinor,
+    3,
+  );
+  assert.equal(
+    convertMinorUnits({
+      sourceAmountMinor: -15,
+      sourceCurrency: "ILS",
+      destinationCurrency: "USD",
+      exchangeRate: { numerator: 1, denominator: 6 },
+    }).amountMinor,
+    -3,
+  );
+  assert.equal(
+    convertMinorUnits({
+      sourceAmountMinor: 14,
+      sourceCurrency: "ILS",
+      destinationCurrency: "USD",
+      exchangeRate: { numerator: 1, denominator: 6 },
+    }).amountMinor,
+    2,
+  );
+});
+
+test("converts correctly between currencies with different minor-unit scales", () => {
+  assert.equal(
+    convertMinorUnits({
+      sourceAmountMinor: 1000,
+      sourceCurrency: "JOD",
+      destinationCurrency: "ILS",
+      exchangeRate: { numerator: 3333, denominator: 1000 },
+    }).amountMinor,
+    333,
+  );
 });
 
 test("parses rational decimal text without floating-point arithmetic", () => {
@@ -126,5 +185,46 @@ test("rejects unsafe, malformed, and overflowing conversion values", () => {
         exchangeRate: { numerator: 1, denominator: 0 },
       }),
     RangeError,
+  );
+});
+
+test("accepts safe conversion boundaries and formats each supported currency", () => {
+  for (const [amountMinor, currencyCode, expected] of [
+    [10050, "ILS", "100.50"],
+    [10050, "USD", "100.50 USD"],
+    [1001, "JOD", "1.001 JOD"],
+    [10050, "EGP", "100.50 EGP"],
+  ]) {
+    if (currencyCode === "ILS") {
+      assert.equal(
+        formatCurrencyMinorUnits(amountMinor, currencyCode),
+        formatIlsAmount(amountMinor),
+      );
+    } else {
+      assert.equal(
+        formatCurrencyMinorUnits(amountMinor, currencyCode),
+        expected,
+      );
+    }
+  }
+
+  assert.equal(
+    convertMinorUnits({
+      sourceAmountMinor: Number.MAX_SAFE_INTEGER,
+      sourceCurrency: "ILS",
+      destinationCurrency: "USD",
+      exchangeRate: { numerator: 1, denominator: 1 },
+    }).amountMinor,
+    Number.MAX_SAFE_INTEGER,
+  );
+});
+
+test("formats aggregate BigInt minor units for non-ILS currencies", () => {
+  const aggregateMinor = BigInt(Number.MAX_SAFE_INTEGER) + 100n;
+
+  assert.equal(formatMinorUnits(aggregateMinor, "USD"), "90071992547410.91");
+  assert.equal(
+    formatCurrencyMinorUnits(aggregateMinor, "USD"),
+    "90071992547410.91 USD",
   );
 });

@@ -63,14 +63,18 @@ export function openDatabase() {
     rejectRequest(error);
   };
 
-  request.onupgradeneeded = () => {
+  request.onupgradeneeded = (event) => {
     if (abandoned) {
       request.transaction.abort();
       return;
     }
 
     try {
-      upgradeDatabase(request.result, request.transaction);
+      upgradeDatabase(
+        request.result,
+        request.transaction,
+        event.oldVersion,
+      );
     } catch (error) {
       upgradeError = error;
       try {

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import AccountCard from "./account-card";
 import AccountForm from "./account-form";
-import { formatIlsAmount } from "@/utils/money";
+import { formatCurrencyMinorUnits } from "@/utils/currency";
 import {
   archiveAccount,
   createAccount,
@@ -40,6 +40,7 @@ function getBalanceLoadMessage(error) {
 export default function AccountsWorkspace() {
   const [accounts, setAccounts] = useState([]);
   const [totalBalanceMinor, setTotalBalanceMinor] = useState(0);
+  const [totalsByCurrency, setTotalsByCurrency] = useState(new Map());
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState("active");
@@ -59,6 +60,7 @@ export default function AccountsWorkspace() {
       const summary = await listAccountsWithCurrentBalances();
       setAccounts(summary.accounts);
       setTotalBalanceMinor(summary.totalBalanceMinor);
+      setTotalsByCurrency(summary.totalsByCurrency);
     } catch (error) {
       console.error("Unable to load MIZAN account balances.", error);
       setLoadError(getBalanceLoadMessage(error));
@@ -77,6 +79,7 @@ export default function AccountsWorkspace() {
         if (active) {
           setAccounts(summary.accounts);
           setTotalBalanceMinor(summary.totalBalanceMinor);
+          setTotalsByCurrency(summary.totalsByCurrency);
         }
       })
       .catch((error) => {
@@ -156,7 +159,19 @@ export default function AccountsWorkspace() {
         <div>
           <p className="text-sm font-semibold text-foreground">
             إجمالي الأرصدة الحالية:{" "}
-            <span dir="ltr">{formatIlsAmount(totalBalanceMinor)}</span>
+            {totalsByCurrency.size > 0 ? (
+              <span className="inline-flex flex-wrap gap-x-3 gap-y-1">
+                {[...totalsByCurrency].map(([currencyCode, amountMinor]) => (
+                  <span dir="ltr" key={currencyCode}>
+                    {formatCurrencyMinorUnits(amountMinor, currencyCode)}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span dir="ltr">
+                {formatCurrencyMinorUnits(totalBalanceMinor ?? 0n, "ILS")}
+              </span>
+            )}
           </p>
           <p className="text-sm text-muted">
             {activeCount} حساب نشط · {archivedCount} حساب مؤرشف

@@ -1,4 +1,4 @@
-import { formatIlsAmount } from "@/utils/money";
+import { formatCurrencyMinorUnits } from "@/utils/currency";
 
 const accountTypeLabels = {
   cash: "نقدي",
@@ -21,6 +21,7 @@ export default function AccountCard({
   onRestore,
 }) {
   const createdDate = dateFormatter.format(new Date(account.createdAt));
+  const currencyCode = account.currencyCode ?? account.currency;
 
   return (
     <article className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
@@ -41,7 +42,7 @@ export default function AccountCard({
             </span>
           </div>
           <p className="mt-2 text-sm text-muted">
-            {accountTypeLabels[account.type]} · {account.currency}
+            {accountTypeLabels[account.type]} · {currencyCode}
           </p>
         </div>
 
@@ -51,11 +52,13 @@ export default function AccountCard({
             className="mt-1 text-xl font-bold tracking-tight text-foreground"
             dir="ltr"
           >
-            {formatIlsAmount(account.currentBalanceMinor)}
+            {formatCurrencyMinorUnits(account.currentBalanceMinor, currencyCode)}
           </p>
           <p className="mt-1 text-xs text-muted">
             افتتاحي:{" "}
-            <span dir="ltr">{formatIlsAmount(account.openingBalanceMinor)}</span>
+            <span dir="ltr">
+              {formatCurrencyMinorUnits(account.openingBalanceMinor, currencyCode)}
+            </span>
           </p>
         </div>
       </div>

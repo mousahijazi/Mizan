@@ -18,7 +18,18 @@ import {
 import {
   getPartyFinancialHistory,
 } from "@/services/transactions-service";
-import { formatIlsAmount } from "@/utils/money";
+import { formatCurrencyMinorUnits } from "@/utils/currency";
+
+function formatCurrencyTotals(totals) {
+  if (totals.size === 0) {
+    return formatCurrencyMinorUnits(0, "ILS");
+  }
+  return [...totals]
+    .map(([currencyCode, amountMinor]) =>
+      formatCurrencyMinorUnits(amountMinor, currencyCode),
+    )
+    .join(" · ");
+}
 
 export default function PartyDetailsWorkspace({ partyId }) {
   const [party, setParty] = useState(null);
@@ -237,8 +248,14 @@ export default function PartyDetailsWorkspace({ partyId }) {
           ملخص السجل المالي
         </h2>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard label="دفعته لهذا الطرف" amount={history.paidMinor} />
-          <SummaryCard label="استلمته من هذا الطرف" amount={history.receivedMinor} />
+          <SummaryCard
+            label="دفعته لهذا الطرف"
+            value={formatCurrencyTotals(history.paidByCurrency)}
+          />
+          <SummaryCard
+            label="استلمته من هذا الطرف"
+            value={formatCurrencyTotals(history.receivedByCurrency)}
+          />
           <SummaryCard
             label="عدد العمليات المرتبطة"
             value={String(history.transactionCount)}
@@ -403,12 +420,12 @@ export default function PartyDetailsWorkspace({ partyId }) {
   );
 }
 
-function SummaryCard({ label, amount, value }) {
+function SummaryCard({ label, value }) {
   return (
     <div className="min-w-0 rounded-2xl border border-border bg-surface p-4">
       <p className="text-xs font-medium text-muted">{label}</p>
-      <p className="mt-2 break-words text-lg font-bold tabular-nums" dir={amount === undefined ? undefined : "ltr"}>
-        {amount === undefined ? value : formatIlsAmount(amount)}
+      <p className="mt-2 break-words text-lg font-bold tabular-nums" dir={value === undefined ? undefined : "ltr"}>
+        {value}
       </p>
     </div>
   );

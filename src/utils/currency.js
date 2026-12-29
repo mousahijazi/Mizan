@@ -1,3 +1,5 @@
+import { formatIlsAmount } from "./money.js";
+
 export const CURRENCIES = Object.freeze({
   ILS: Object.freeze({ code: "ILS", minorUnitDigits: 2, minorUnitScale: 100n }),
   USD: Object.freeze({ code: "USD", minorUnitDigits: 2, minorUnitScale: 100n }),
@@ -8,15 +10,15 @@ export const CURRENCIES = Object.freeze({
 const MAX_SAFE_INTEGER = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE_INTEGER = BigInt(Number.MIN_SAFE_INTEGER);
 
-export function isSupportedCurrency(code) {
-  return typeof code === "string" && Object.hasOwn(CURRENCIES, code);
+export function isSupportedCurrency(code, registry = CURRENCIES) {
+  return typeof code === "string" && Object.hasOwn(registry, code);
 }
 
-export function getCurrency(code) {
-  if (!isSupportedCurrency(code)) {
+export function getCurrency(code, registry = CURRENCIES) {
+  if (!isSupportedCurrency(code, registry)) {
     throw new RangeError(`Unsupported currency: ${String(code)}`);
   }
-  return CURRENCIES[code];
+  return registry[code];
 }
 
 export function validateSafeMinorAmount(amountMinor, label = "Amount") {
@@ -26,12 +28,16 @@ export function validateSafeMinorAmount(amountMinor, label = "Amount") {
   return amountMinor;
 }
 
-export function parseDecimalToScaledMinor(value, currencyCode) {
+export function parseDecimalToScaledMinor(
+  value,
+  currencyCode,
+  registry = CURRENCIES,
+) {
   if (typeof value !== "string") {
     throw new TypeError("Enter the amount as text.");
   }
 
-  const currency = getCurrency(currencyCode);
+  const currency = getCurrency(currencyCode, registry);
   const normalized = value
     .trim()
     .replace(/[٠-٩۰-۹]/g, (digit) => {
@@ -70,10 +76,17 @@ export function parseDecimalToScaledMinor(value, currencyCode) {
   return Number(signedMinor);
 }
 
-export function formatMinorUnits(amountMinor, currencyCode) {
-  validateSafeMinorAmount(amountMinor);
-  const currency = getCurrency(currencyCode);
-  const amount = BigInt(amountMinor);
+export function formatMinorUnits(
+  amountMinor,
+  currencyCode,
+  registry = CURRENCIES,
+) {
+  if (typeof amountMinor !== "bigint") {
+    validateSafeMinorAmount(amountMinor);
+  }
+  const currency = getCurrency(currencyCode, registry);
+  const amount =
+    typeof amountMinor === "bigint" ? amountMinor : BigInt(amountMinor);
   const negative = amount < 0n;
   const absolute = negative ? -amount : amount;
   const scale = currency.minorUnitScale;
@@ -85,6 +98,18 @@ export function formatMinorUnits(amountMinor, currencyCode) {
       ? ""
       : `.${String(fraction).padStart(currency.minorUnitDigits, "0")}`;
   return `${negative ? "-" : ""}${whole}${fractionText}`;
+}
+
+export function formatCurrencyMinorUnits(
+  amountMinor,
+  currencyCode,
+  locale = "ar-IL",
+) {
+  const currency = getCurrency(currencyCode);
+  if (currencyCode === "ILS") {
+    return formatIlsAmount(amountMinor, locale);
+  }
+  return `${formatMinorUnits(amountMinor, currencyCode)} ${currency.code}`;
 }
 
 export function parseRationalDecimal(value) {
